@@ -242,6 +242,18 @@
             </div>
         </div>
         
+        <div class="input-group">
+            <label for="targetUrl">URL du site cible :</label>
+            <input type="text" id="targetUrl" value="https://www.google.com" placeholder="https://exemple.com">
+            <button class="btn-clear" onclick="loadTargetSite()" style="margin-top: 5px;">📡 Charger le site</button>
+        </div>
+        
+        <div id="target-frame" style="margin: 20px 0; border: 2px solid #30363d; border-radius: 8px; height: 400px; overflow: hidden;">
+            <div style="text-align: center; padding: 50px; color: #8b949e;">
+                Cliquez sur "Charger le site" pour afficher la page cible ici
+            </div>
+        </div>
+        
         <div class="log" id="log">
             <div class="current-attempt">Prêt à démarrer le brute force...</div>
             <div>Configuration de l'outil et sélection du champ cible nécessaires.</div>
@@ -308,6 +320,62 @@
             }
         }
         
+        function loadTargetSite() {
+            const url = document.getElementById('targetUrl').value;
+            const frameContainer = document.getElementById('target-frame');
+            
+            if (!url) {
+                alert('Veuillez entrer une URL');
+                return;
+            }
+            
+            log(`Chargement du site: ${url}`);
+            
+            frameContainer.innerHTML = `
+                <iframe 
+                    id="target-iframe" 
+                    src="${url}" 
+                    style="width: 100%; height: 100%; border: none;"
+                    sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
+                ></iframe>
+            `;
+            
+            // Attendre le chargement
+            const iframe = document.getElementById('target-iframe');
+            iframe.onload = function() {
+                log('✅ Site chargé avec succès');
+                log('ℹ️ Vous pouvez maintenant tester directement dans la frame ci-dessus');
+            };
+            
+            iframe.onerror = function() {
+                log('❌ Erreur de chargement - Le site bloque peut-être les iframes');
+                frameContainer.innerHTML = `
+                    <div style="text-align: center; padding: 50px; color: #f85149;">
+                        <div>❌ Impossible de charger le site</div>
+                        <div style="margin-top: 10px; font-size: 0.9em;">
+                            Le site bloque les iframes. Utilisez la méthode onglet séparé.
+                        </div>
+                        <button onclick="openInNewTab()" style="
+                            margin-top: 15px;
+                            padding: 8px 16px;
+                            background: #58a6ff;
+                            color: white;
+                            border: none;
+                            border-radius: 4px;
+                            cursor: pointer;
+                        ">Ouvrir dans un nouvel onglet</button>
+                    </div>
+                `;
+            };
+        }
+        
+        function openInNewTab() {
+            const url = document.getElementById('targetUrl').value;
+            window.open(url, '_blank');
+            log(`Ouverture de ${url} dans un nouvel onglet`);
+            log('ℹ️ Revenez sur cet onglet pour lancer l\'attaque');
+        }
+        
         async function tryPassword(password) {
             const targetSelector = document.getElementById('targetElement').value;
             const method = document.getElementById('method').value;
@@ -315,40 +383,51 @@
             try {
                 let targetElement;
                 
-                // Essayer de trouver l'élément dans la page actuelle d'abord
-                targetElement = document.querySelector(targetSelector);
+                // Essayer d'abord dans l'iframe intégrée
+                const iframe = document.getElementById('target-iframe');
+                if (iframe) {
+                    try {
+                        targetElement = iframe.contentDocument?.querySelector(targetSelector);
+                        if (targetElement) {
+                            log(`✅ Élément trouvé dans l'iframe: ${targetSelector}`);
+                        }
+                    } catch (e) {
+                        log(`⚠️ Accès iframe bloqué (CORS): ${e.message}`);
+                    }
+                }
                 
-                // Si pas trouvé, essayer dans les iframes
+                // Si pas trouvé dans l'iframe, essayer dans la page actuelle
+                if (!targetElement) {
+                    targetElement = document.querySelector(targetSelector);
+                    if (targetElement) {
+                        log(`✅ Élément trouvé dans la page actuelle: ${targetSelector}`);
+                    }
+                }
+                
+                // Si toujours pas trouvé, essayer dans les autres iframes
                 if (!targetElement) {
                     const iframes = document.querySelectorAll('iframe');
-                    for (let iframe of iframes) {
+                    for (let frame of iframes) {
                         try {
-                            targetElement = iframe.contentDocument?.querySelector(targetSelector);
-                            if (targetElement) break;
+                            targetElement = frame.contentDocument?.querySelector(targetSelector);
+                            if (targetElement) {
+                                log(`✅ Élément trouvé dans une iframe: ${targetSelector}`);
+                                break;
+                            }
                         } catch (e) {
-                            // Ignorer les erreurs de CORS
+                            // Ignorer les erreurs CORS
                         }
                     }
                 }
                 
-                // Si pas trouvé, essayer de chercher dans les nouvelles fenêtres/onglets
+                // Dernière tentative : essayer d'accéder aux autres onglets (généralement bloqué)
                 if (!targetElement) {
-                    // Ouvrir l'URL du CTF dans un nouvel onglet si spécifié
-                    const ctfUrl = prompt("URL du CTF (optionnel) :");
-                    if (ctfUrl) {
-                        const newWindow = window.open(ctfUrl, '_blank');
-                        await new Promise(resolve => setTimeout(resolve, 1000)); // Attendre le chargement
-                        
-                        try {
-                            targetElement = newWindow.document.querySelector(targetSelector);
-                        } catch (e) {
-                            log(`Erreur d'accès à la nouvelle fenêtre: ${e.message}`);
-                        }
-                    }
-                }
-                
-                if (!targetElement) {
-                    log(`Élément cible non trouvé: ${targetSelector}`);
+                    // Méthode alternative : utiliser postMessage si possible
+                    log(`❌ Élément cible non trouvé: ${targetSelector}`);
+                    log(`💡 Suggestions:`);
+                    log(`   - Vérifiez que le sélecteur CSS est correct`);
+                    log(`   - Le site bloque peut-être les iframes (CORS)`);
+                    log(`   - Essayez d'ouvrir le site dans un nouvel onglet et utilisez la console`);
                     return false;
                 }
                 
@@ -362,11 +441,10 @@
                         for (let char of password) {
                             targetElement.value += char;
                             targetElement.dispatchEvent(new Event('input', { bubbles: true }));
-                            await new Promise(resolve => setTimeout(resolve, 10));
+                            await new Promise(resolve => setTimeout(resolve, 20));
                         }
                         
                         targetElement.dispatchEvent(new Event('change', { bubbles: true }));
-                        targetElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
                         break;
                         
                     case 'fill':
@@ -384,15 +462,27 @@
                         // Chercher et soumettre le formulaire
                         const form = targetElement.closest('form');
                         if (form) {
-                            form.dispatchEvent(new Event('submit', { bubbles: true }));
+                            const submitBtn = form.querySelector('button[type="submit"], input[type="submit"]');
+                            if (submitBtn) {
+                                submitBtn.click();
+                            } else {
+                                form.dispatchEvent(new Event('submit', { bubbles: true }));
+                            }
+                        } else {
+                            // Essayer avec Entrée
+                            targetElement.dispatchEvent(new KeyboardEvent('keydown', { 
+                                key: 'Enter', 
+                                bubbles: true 
+                            }));
                         }
                         break;
                 }
                 
+                log(`🔍 Test effectué: "${password}"`);
                 return true;
                 
             } catch (error) {
-                log(`Erreur lors de la tentative "${password}": ${error.message}`);
+                log(`❌ Erreur lors de la tentative "${password}": ${error.message}`);
                 return false;
             }
         }
